@@ -1,0 +1,52 @@
+# Daily Bellhaven <-> CRM reconciliation.
+#
+# The pipeline is read-only against the CRM: it only scrapes, matches and
+# queues proposals. Writes happen exclusively from the review app after a
+# human approves. Review state (data/sync.db) must persist between runs for
+# idempotency, so this workflow keeps it on a dedicated `sync-state` branch.
+# (In production I'd use a managed Postgres instead of a committed SQLite file.)
+name: daily-sync
+
+on:
+  schedule:
+    - cron: "17 11 * * *"     # 11:17 UTC ≈ 5–6am US Central, before reps start
+  workflow_dispatch: {}
+
+concurrency:
+  group: daily-sync           # never run two syncs at once
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+
+      - name: Restore review state
+        run: |
+          mkdir -p data
+          git fetch origin sync-state:sync-state 2>/dev/null && git show sync-state:data/sync.db > data/sync.db || echo "first run"
+
+      - name: Run pipeline
+        env:
+          BELLHAVEN_TOKEN: ${{ secrets.BELLHAVEN_TOKEN }}
+        run: python -m bellhaven.pipeline
+
+      - name: Persist review state
+        if: always()
+        run: |
+          git config user.name "bellhaven-sync-bot"
+          git config user.email "bot@users.noreply.github.com"
+          cp data/sync.db /tmp/sync.db
+          git checkout --orphan tmp-state && git rm -rf --cached . >/dev/null
+          mkdir -p data && cp /tmp/sync.db data/sync.db
+          git add -f data/sync.db && git commit -m "sync state $(date -u +%F)" >/dev/null
+          git push -f origin tmp-state:sync-state

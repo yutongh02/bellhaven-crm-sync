@@ -1,0 +1,9 @@
+# Simplest production option: run on the same host as the review app, so the
+# pipeline and the reviewers share one data/sync.db.
+#
+# Install with:  crontab -e   and paste the line below (adjust the path).
+# Runs daily at 05:17 local time. `flock` prevents overlapping runs; output is
+# appended to a log. The pipeline exits non-zero if it aborts (e.g. the safety
+# valve trips because the scrape found far fewer locations than yesterday).
+
+17 5 * * *  cd /path/to/bellhaven-crm && flock -n /tmp/bellhaven-sync.lock /usr/bin/env BELLHAVEN_TOKEN=xxxx python3 -m bellhaven.pipeline >> logs/sync.log 2>&1
